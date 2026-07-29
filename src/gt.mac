@@ -1,0 +1,35 @@
+struc gt_thread_t
+    .handler resq 1
+    .args resq 1
+
+    ._rsp resq 1
+    ._rbx resq 1
+    ._rbp resq 1
+    ._r12 resq 1
+    ._r13 resq 1
+    ._r14 resq 1
+    ._r15 resq 1
+
+    .stack resq 1
+    .stack_size resq 1
+
+    .state resq 1
+
+    .prev resq 1
+    .next resq 1
+    .waiters resq 1
+
+    .next_waiter resq 1
+endstruc
+
+%define GT_READY 0x00
+%define GT_RUNNING 0x01
+%define GT_BLOCKED 0x02
+%define GT_DEAD 0x03
+%define GT_SLEEPING 0x04
+
+%define STACK_SIZE (1024 * 16)
+
+%define GT_TCB_ALLOC_FAILED 0x01
+%define GT_STACK_ALLOC_FAILED 0x02
+%define GT_SELF_JOIN_ERROR 0x03
