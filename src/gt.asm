@@ -202,7 +202,8 @@ gt_exit:    ; void gt_exit(int code);
     call dequeue
     test rax, rax
     jz .done
-    mov qword [rax + gt_thread_t.state], GT_READY
+    container_of rcx, rax, gt_thread_t.queue_node
+    mov qword [rcx + gt_thread_t.state], GT_READY
     lea rdi, [rel ready_queue]
     mov rsi, rax
     call enqueue
@@ -316,7 +317,57 @@ gt_sleep:
     ret
 
 gt_abort:
+    ; mark as dead
+    ; wake up joiners
+    ; if self aborted:
+    ;   schedule
+    ;   if this is the only running thread:
+    ;       exit
+    ;   switch context
+    push rbp
+    mov rbp, rsp
+    push r12
+    mov r12, rdi    ; aborted thread
+    sub rsp, 8
+
+.wakeup_waiters:
+    lea rdi, [r12 + gt_thread_t.waiter_queue]
+    call dequeue
+    test rax, rax
+    jz .wakeup_done
+    container_of rcx, rax, gt_thread_t.queue_node
+    mov qword [rcx + gt_thread_t.state], GT_READY
+    lea rdi, [rel ready_queue]
+    mov rsi, rax
+    call enqueue
+    jmp .wakeup_waiters
+.wakeup_done:
+    mov qword [r12 + gt_thread_t.state], GT_DEAD
+    lea rdi, [rel dead_queue]
+    lea rsi, [r12 + gt_thread_t.queue_node]
+    call enqueue
+
+    cmp r12, qword [cur_thread]
+    jne .return
+
+    call scheduler
+    test rax, rax      ; is this the only running thread?
+    jz .exit_program
+    mov rdi, r12
+    mov rsi, rax
+    call switch_context
+
+.return:
+    add rsp, 8
+    pop r12
+    mov rsp, rbp
+    pop rbp
+    xor eax, eax
     ret
+.exit_program:
+    mov rax, 60
+    mov edi, -1
+    syscall
 
 switch_context:
     mov qword [rel cur_thread], rsi
@@ -352,6 +403,9 @@ scheduler:
     pop rcx             ; rax : now, rcx : node
 
     container_of rdx, rcx, gt_thread_t.queue_node
+    cmp qword [rdx + gt_thread_t.state], GT_DEAD
+    je .kill
+
     lea rdx, [rdx + gt_thread_t.wakeup_time]
     cvt_nanosec r9, rdx
 
@@ -359,6 +413,12 @@ scheduler:
     jb .wakeup_loop_done
     
     lea rdi, [rel ready_queue]
+    mov rsi, rcx
+    call enqueue
+    jmp .wakeup_loop
+
+.kill:
+    lea rdi, [rel dead_queue]
     mov rsi, rcx
     call enqueue
     jmp .wakeup_loop
@@ -374,8 +434,10 @@ scheduler:
     test rax, rax
     jz .return_null
     mov rcx, rax
-.return:
     container_of rax, rcx, gt_thread_t.queue_node
+    cmp qword [rax + gt_thread_t.state], GT_DEAD
+    je .ready
+.return:
     ret
 .return_null:
     xor rax, rax

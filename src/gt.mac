@@ -32,3 +32,6 @@ endstruc
 %define GT_TCB_ALLOC_FAILED 0x01
 %define GT_STACK_ALLOC_FAILED 0x02
 %define GT_SELF_JOIN_ERROR 0x03
+
+
+%define EXIT_ABORTED
