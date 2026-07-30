@@ -1,21 +1,24 @@
 struc channel_t
-    .buffer resq 1
-
     .elem_size resq 1
-    .capacity resq 1
-    .size resq 1
-
-    .read_pos resq 1
-    .read_queue resb queue_t_size
+    .count resq 1
+    .len resq 1
 
     .write_pos resq 1
+    .read_pos resq 1
+
+    .read_queue resb queue_t_size
     .write_queue resb queue_t_size
 
-    .mutex resq 1
+    .active resq 1
 
-    .pad resd 1
-    .flag resd 1
+    .buffer:
 endstruc
 
 %define CHANNEL_OPEN_ERROR (1 << 0)
 %define CHANNEL_BUFFER_ALLOATE_ERROR (1 << 1)
+
+%define CHANNEL_OK 0
+%define CHANNEL_DEADLOCK -1
+%define CHANNEL_NULL -2
+%define CHANNEL_NO_BUFFER -3
+%define CHANNEL_CLOSED -4

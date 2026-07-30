@@ -19,12 +19,3 @@ int time_nanosec(void);
 
 void gt_start(int argc, char** argv, handler_t main);
 void gt_shutdown();
-
-/*
-typedef struct _channel_t *channel_t;
-channel_t _channel_open(size_t);
-#define channel(type) (_channel_open(sizeof(type)))
-int channel_read(channel_t, void* dst);
-int channel_write(channel_t, const void* src);
-void channel_close(channel_t);
-int channel_error(void);*/
