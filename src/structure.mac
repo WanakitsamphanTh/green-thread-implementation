@@ -1,0 +1,32 @@
+struc queue_node_t
+    .next resq 1
+endstruc
+
+struc queue_t
+    .head resq 1
+    .tail resq 1
+endstruc
+
+struc priority_queue_t
+    .queue resb queue_t_size
+    .cmp_fn resq 1       ; int64_t (*cmp_fn)(queue_node_t*, queue_node_t*)
+endstruc
+
+; %1 register holding pointer
+%macro queue_node_init
+    mov qword [%1], 0
+%endmacro
+
+; %1 register holding pointer
+%macro queue_init
+    mov qword [%1 + queue_t.head], 0
+    mov qword [%1 + queue_t.tail], 0
+%endmacro
+
+; %1 output register (to hold conainer)
+; %2 register holding node
+; %3 member offset
+%macro container_of
+    mov %1, %2
+    sub %1, %3
+%endmacro

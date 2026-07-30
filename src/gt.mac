@@ -15,18 +15,17 @@ struc gt_thread_t
 
     .state resq 1
 
-    .prev resq 1
-    .next resq 1
-    .waiters resq 1
+    .queue_node resb queue_node_t_size
 
-    .next_waiter resq 1
+    .waiter_queue resb queue_t_size
+    .wakeup_time resq 2
+
 endstruc
 
 %define GT_READY 0x00
 %define GT_RUNNING 0x01
 %define GT_BLOCKED 0x02
 %define GT_DEAD 0x03
-%define GT_SLEEPING 0x04
 
 %define STACK_SIZE (1024 * 16)
 

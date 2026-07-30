@@ -1,4 +1,5 @@
 %include "src/gt.mac"
+%include "queue.mac"
 
 ;%define DEBUG
 ;%define DEBUG_SCHEDULER
@@ -15,8 +16,12 @@ section .data
 
     dead_list dq 0
     cur_thread dq 0
-    ; implemented as cyclic linked list
-    ; tail->next is always null
+
+    ready_queue times queue_t_size db 0
+    dead_queue times queue_t_size db 0
+
+    sleeping_queue times priority_queue_t_size db 0
+    sleeping_queue_initialized dq 0
 
     _gt_error dw 0
     global _gt_error
@@ -32,7 +37,12 @@ section .text
     global gt_error
     global gt_sleep
     global gt_abort
-    global time_msec
+    global time_nanosec
+
+    extern enqueue
+    extern dequeue
+    extern enqueue_priority
+    extern priority_queue_init
 
     extern malloc
     extern free
@@ -46,8 +56,15 @@ gt_init:
     mov qword [rax + gt_thread_t.next], rax
     mov qword [rax + gt_thread_t.prev], rax
     mov qword [rax + gt_thread_t.state], GT_RUNNING
-    mov qword [rax + gt_thread_t.waiters], 0
-    mov qword [rax + gt_thread_t.next_waiter], 0
+    mov qword [rax + gt_thread_t.wakeup_time], 0
+
+     mov r9, rax 
+    add r9, gt_thread_t.waiter_queue
+    queue_init r9
+    mov r9, rax
+    add r9, gt_thread_t.queue_node
+    queue_node_init r9
+
     ret
 
 gt_new:
@@ -74,8 +91,15 @@ gt_new:
     mov qword [rbx + gt_thread_t.handler], r12
     mov qword [rbx + gt_thread_t.args], r13
     mov qword [rbx + gt_thread_t.state], GT_READY
-    mov qword [rbx + gt_thread_t.waiters], 0
-    mov qword [rbx + gt_thread_t.next_waiter], 0
+    mov qword [rbx + gt_thread_t.wakeup_time], 0
+
+    ; init waiter queue and queue_node
+    mov r9, rbx 
+    add r9, gt_thread_t.waiter_queue
+    queue_init r9
+    mov r9, rbx
+    add r9, gt_thread_t.queue_node
+    queue_node_init r9
 
     ; allocate & initialize stack
     mov rdi, STACK_SIZE
@@ -92,15 +116,10 @@ gt_new:
     mov qword [rbx + gt_thread_t._rsp], rax
     mov qword [rbx + gt_thread_t._rbp], rax
 
-    ; add to ready list
-    ; new->prev = cur; cur->next->prev = new
-    ; new->next = cur->next, cur->next = new
-    mov r9, qword [rel cur_thread] ; r9 = current TCB
-    mov r10, [r9 + gt_thread_t.next] ; r10 = next TCB to the current
-    mov qword [rbx + gt_thread_t.next], r10
-    mov qword [r9 + gt_thread_t.next], rbx
-    mov qword [rbx + gt_thread_t.prev], r9
-    mov qword [r10 + gt_thread_t.prev], rbx
+    ; add to ready queue
+    lea rdi, [rel ready_queue]
+    lea rsi, [rbx + gt_thread_t.queue_node]
+    call enqueue
 
     mov rax, rbx
 .return:
@@ -113,7 +132,6 @@ gt_new:
     xor rax, rax
     mov dword [rel _gt_error], GT_TCB_ALLOC_FAILED
     jmp .return
-
 .stack_failed:
     mov rdi, rbx
     call free
@@ -122,7 +140,6 @@ gt_new:
     jmp .return
 
 gt_yield:
-
 %ifdef DEBUG
     push rax
     lea rdi, [rel scheduling_msg]
@@ -131,29 +148,33 @@ gt_yield:
     pop rax
 %endif
 
-    mov rdi, qword [rel cur_thread] ; rdi = cur
-    call scheduler  ; rax = next
+    call scheduler
+    test rax, rax
+    jz .return      ; no ready threads
 
-    mov rdi, qword [rel cur_thread] ; rdi = cur (previously destroyed by scheduler)
-    cmp rax, rdi
-    je .return
-
-    mov qword [rdi + gt_thread_t.state], GT_READY
-    mov qword [rax + gt_thread_t.state], GT_RUNNING
-    mov qword [rel cur_thread], rax
+    mov rsi, qword [rel cur_thread] ; rsi = cur
+    mov qword [rsi + gt_thread_t.state], GT_READY
+    push rax
+    push rsi
+    lea rdi, qword [rel ready_queue]
+    lea rsi, [rsi + gt_thread_t.queue_node]
+    call enqueue
+    pop rsi
+    pop rax
 
 %ifdef DEBUG
     push rax
-    push rdi
+    push rsi
     sub rsp, 8
     lea rdi, [rel done_msg]
     xor eax, eax
     call printf
     add rsp, 8
-    pop rdi
+    pop rsi
     pop rax
 %endif
 
+    mov rdi, rsi
     mov rsi, rax
     call switch_context
 
@@ -162,167 +183,144 @@ gt_yield:
     ret
 
 gt_exit:    ; void gt_exit(int code);
-    ; check if this is the only running thread
-    mov rsi, qword [rel cur_thread]
-    mov r10, qword [rsi + gt_thread_t.next]
-
-    cmp rsi, r10
-    je .exit_program
-
-    ; move waiters into ready list
-    mov r8, qword [rsi + gt_thread_t.waiters]
-.remove_waiters_loop:
-    test r8, r8
-    jz .remove_waiters_done
-
-    mov r9, qword [r8 + gt_thread_t.next_waiter] ; r9 := next waiter
-    
-    ; mov current waiters to the next thread in ready list
-    mov r10, qword [rsi + gt_thread_t.next]
-
-    mov qword [r10 + gt_thread_t.prev], r8
-    mov qword [r8 + gt_thread_t.next], r10
-    mov qword [rsi + gt_thread_t.next], r8
-    mov qword [r8 + gt_thread_t.prev], rsi
-
-    mov qword [r8 + gt_thread_t.state], GT_READY
-    mov qword [r8 + gt_thread_t.next_waiter], 0
-
-    mov r8, r9
-
-.remove_waiters_done:
-    mov qword [rsi + gt_thread_t.waiters], 0
-
-    mov r9, qword [rsi + gt_thread_t.prev]
-    mov r10, qword [rsi + gt_thread_t.next]
-
-    ; call scheduler
-    push r9
-    push r10
-    push rsi
+    push rdi
     call scheduler
-    pop rsi
-    pop r10
-    pop r9
+    pop rdi
 
-    ; remove from ready list
-    mov qword [r9 + gt_thread_t.next], r10
-    mov qword [r10 + gt_thread_t.prev], r9
-    mov qword [rsi + gt_thread_t.state], GT_DEAD
-    
-    ; add to dead list
-    mov rcx, qword [rel dead_list]
-    mov qword [rsi + gt_thread_t.next], rcx
-    mov qword [rel dead_list], rsi
+    ; check if this is the only running thread
+    test rax, rax
+    jz .exit_program
 
-    mov qword [rax + gt_thread_t.state], GT_RUNNING
-    mov qword [rel cur_thread], rax
-
-    mov rdi, rsi
-    mov rsi, rax
-    call switch_context
-
-    ud2
-.exit_program:
-    mov rax, rax
-    syscall
-
-gt_join:    ; rdi := target threat
     push rbp
     mov rbp, rsp
     push r12
+    mov r12, qword [rel cur_thread]
     push r13
-
-    test rdi, rdi
-    jz .return
-    
-    mov r12, [rel cur_thread]   ; r12 := current thread
-    cmp r12, rdi    ; error if join oneself
-    je .self_join_error
-
-    mov r9, qword [rdi + gt_thread_t.state]
-    cmp r9, GT_DEAD
-    je .join_dead_thread
-
-    ; change state
-    mov qword [r12 + gt_thread_t.state], GT_BLOCKED
-
-    ; remove r12 from ready list
-    mov r8, [r12 + gt_thread_t.prev] ; r8 = prev
-    mov r9, [r12 + gt_thread_t.next] ; r9 = next
-    mov qword [r8 + gt_thread_t.next], r9
-    mov qword [r9 + gt_thread_t.prev], r8
-
-    ; add r12 in rdi waiters list
-    mov r8, qword [rdi + gt_thread_t.waiters]
-    mov qword [r12 + gt_thread_t.next_waiter], r8
-    mov qword [rdi + gt_thread_t.waiters], r12
-
-    ; call scheduler
-    call scheduler
-    mov r13, rax
-
-    ; set next thread state: running
+    mov r13, rax    ; next thread
+.wake_waiters:
+    lea rdi, [r12 + gt_thread_t.waiter_queue]
+    call dequeue
+    test rax, rax
+    jz .done
+    mov qword [rax + gt_thread_t.state], GT_READY
+    lea rdi, [rel ready_queue]
+    mov rsi, rax
+    call enqueue
+    jmp .wake_waiters
+.done:
+    mov qword [r12 + gt_thread_t.state], GT_DEAD
     mov qword [r13 + gt_thread_t.state], GT_RUNNING
-    mov qword [rel cur_thread], r13
 
+    lea rdi, [rel dead_queue]
+    lea rsi, [r12 + gt_thread_t.queue_node]
+    call enqueue 
 
-    ; switch context
     mov rdi, r12
     mov rsi, r13
-    call switch_context
-
-.return:
     pop r13
     pop r12
-    leave
+    mov rsp, rbp
+    pop rbp
+    call switch_context
+    ud2
+.exit_program:
+    mov rax, 60
+    movzx rdi, edi
+    syscall
+
+
+gt_join:   
+    cmp rdi, qword [rel cur_thread]
+    je .dead_join
+    mov rcx, qword [rdi + gt_thread_t.state]
+    cmp rcx, GT_DEAD
+    je .dead_join
+
+    ; block current thread
+    mov rcx, qword [rel cur_thread]
+    mov qword [rcx + gt_thread_t.state], GT_BLOCKED
+
+    ; add to waiter list
+    lea rdi, [rdi + gt_thread_t.waiter_queue]
+    lea rsi, [rcx + gt_thread_t.queue_node]
+    call enqueue
+
+    ; schedule
+    call scheduler
+
+    ; switch context
+    mov rdi, qword [rel cur_thread]
+    mov rsi, rax
+    call switch_context
+
     ret
 
-.self_join_error:
-    mov dword [rel _gt_error], GT_SELF_JOIN_ERROR
-    jmp .return
-.join_dead_thread:
-    jmp .return
+.self_join:
+    ret
+.dead_join:
+    ret
 
 gt_self:
     mov rax, qword [rel cur_thread]
     ret
 
+
 gt_error:
     mov eax, dword [rel _gt_error]
     ret
 
+
 gt_sleep: 
+    ; init sleeping queue if called first time
+    cmp qword [sleeping_queue_initialized], 0
+    jne .sleep
+    lea rdi, [rel sleeping_queue]
+    lea rsi, [rel cmp_wakeup_time]
+    call priority_queue_init
+    mov qword [sleeping_queue_initialized], 1
+
+.sleep:    
     push rbp
     mov rbp, rsp
     push r12
     push r13
-    mov r12d, edi    ; duration
+    mov r12, rdi    ; duration
+    mov r13, qword [rel cur_thread]
     
-    call time_msec
-    mov r13d, eax    ; start
+    call time_nanosec
+    add rax, r12
+    xor rdx, rdx
+    mov rcx, 1.e9
+    div rcx
+    mov qword [r13 + gt_thread_t.wakeup_time], rax
+    mov qword [r13 + gt_thread_t.wakeup_time + 8], rdx
 
-.loop:
-    call time_msec
-    sub eax, r13d
-    cmp eax, r12d
-    jge .done
+    mov qword [r13 + gt_thread_t.state], GT_BLOCKED
 
-    call gt_yield
+    lea rdi, [rel sleeping_queue]
+    lea rsi, [r13 + gt_thread_t.queue_node]
+    call enqueue_priority
 
-    jmp .loop
-.done:
+.schedule:
+    call scheduler
+    test rax, rax
+    jz .schedule
+
+    mov rdi, r13
+    mov rsi, rax
+    call switch_context
+
     pop r13
     pop r12
     leave
     ret
 
 gt_abort:
-    add rsp, 8
-    pop r13
     ret
 
 switch_context:
+    mov qword [rel cur_thread], rsi
+    mov qword [rsi + gt_thread_t.state], GT_RUNNING
 
     mov qword [rdi + gt_thread_t._rsp], rsp
     mov qword [rdi + gt_thread_t._rbx], rbx
@@ -343,32 +341,44 @@ switch_context:
     ret
 
 scheduler:
-    mov rdi, qword [rel cur_thread]
-    mov rax, rdi
-.next:
-    mov rdi, qword [rdi + gt_thread_t.next]
+.wakeup_loop:
+    lea rdi, [rel sleeping_queue]
+    call dequeue
+    test rax, rax
+    jz .ready
 
-%ifdef DEBUG_SCHEDULER
-    push rdi
     push rax
-    mov rsi, rdi
-    lea rdi, [rel debug_scheduler_msg]
-    mov rdx, qword [rsi + gt_thread_t.state]
-    xor eax, eax
-    call printf
-    pop rax
-    pop rdi
-%endif
+    call time_nanosec
+    pop rcx             ; rax : now, rcx : node
 
-    cmp rdi, rax
-    je .no_other_thread
-    mov rcx, qword [rdi + gt_thread_t.state]
-    cmp rcx, GT_READY
-    jne .next
+    container_of rdx, rcx, gt_thread_t.queue_node
+    lea rdx, [rdx + gt_thread_t.wakeup_time]
+    cvt_nanosec r9, rdx
+
+    cmp rax, r9
+    jb .wakeup_loop_done
+    
+    lea rdi, [rel ready_queue]
+    mov rsi, rcx
+    call enqueue
+    jmp .wakeup_loop
+    
+.wakeup_loop_done:
+    lea rdi, [rel sleeping_queue]
+    mov rsi, rcx
+    call enqueue_priority
+
+.ready:
+    lea rdi, [rel ready_queue]
+    call dequeue
+    test rax, rax
+    jz .return_null
+    mov rcx, rax
 .return:
-    mov rax, rdi
+    container_of rax, rcx, gt_thread_t.queue_node
     ret
-.no_other_thread:
+.return_null:
+    xor rax, rax
     ret
 
 thread_entry:
@@ -380,39 +390,32 @@ thread_entry:
     call gt_exit
 
 reaper:
-    push rbp
-    mov rbp, rsp
-    push r12
-    push r13
-    mov r12, qword [rel dead_list]  ; cur
-
-    lea rcx, [rel main_thread]  ; for comparing with main thread
+    push rbx
 .loop:
-    test r12, r12
+    lea rdi, [rel dead_queue]
+    call dequeue
+    test rax, rax
     jz .done
-
-    mov r13, qword [r12 + gt_thread_t.next] ; next
-
-    cmp r12, rcx
-    je .next
-
-    mov rdi, qword [r12 + gt_thread_t.stack]
+    
+    container_of rbx, rax, gt_thread_t.queue_node
+    mov rdi, qword [rbx + gt_thread_t.stack]
     call free
-
-    mov rdi, r12
+    mov rdi, rbx
     call free
-
-.next:
-    mov r12, r13
     jmp .loop
 .done:
-    mov qword [rel dead_list], 0
-    pop r13
-    pop r12
-    leave
+    pop rbx
     ret
 
-time_msec:
+; %1 : output register
+; %2 : register holding pointer to timespec 
+%macro cvt_nanosec
+    mov %1, qword [%2]
+    imul %1, 1.e9
+    add %1, qword [%2 + 8]
+%end_macro
+
+time_nanosec:
     push rbp
     mov rbp, rsp
     sub rsp, 16     ; timespec
@@ -422,15 +425,19 @@ time_msec:
     lea rsi, [rbp - 16] ; &timespec
     syscall
 
-    mov rcx, qword [rbp - 16]   ; tv_sec
-    imul rcx, 1000    
-    xor rdx, rdx
-    mov rax, qword [rbp - 8]   ; tv_nsec
-    add rax, 500000
-    mov rsi, 1000000
-    div rsi
-    add rax, rcx
-
+    lea rdi, [rbp - 16]
+    cvt_nanosec rax, rdi
 .return:
     leave
+    ret
+
+cmp_wakeup_time:
+    ; int64_t cmp_wakeup_time(queue_node_t*, queue_node_t*)
+    container_of r9, rdi, gt_thread_t.queue_node
+    container_of r10, rsi, gt_thread_t.queue_node
+    lea rcx, [r9 + gt_thread_t.wakeup_time]
+    cvt_nanosec rax, rcx
+    lea  rcx, [r10 + gt_thread_t.wakeup_time]
+    cvt_nanosec rdx, rcx
+    sub rax, rdx
     ret
