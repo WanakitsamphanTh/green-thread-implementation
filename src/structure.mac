@@ -13,12 +13,12 @@ struc priority_queue_t
 endstruc
 
 ; %1 register holding pointer
-%macro queue_node_init
+%macro queue_node_init 1
     mov qword [%1], 0
 %endmacro
 
 ; %1 register holding pointer
-%macro queue_init
+%macro queue_init 1
     mov qword [%1 + queue_t.head], 0
     mov qword [%1 + queue_t.tail], 0
 %endmacro
@@ -26,7 +26,7 @@ endstruc
 ; %1 output register (to hold conainer)
 ; %2 register holding node
 ; %3 member offset
-%macro container_of
+%macro container_of 3
     mov %1, %2
     sub %1, %3
 %endmacro

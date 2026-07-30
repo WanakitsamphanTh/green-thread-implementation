@@ -33,5 +33,10 @@ endstruc
 %define GT_STACK_ALLOC_FAILED 0x02
 %define GT_SELF_JOIN_ERROR 0x03
 
-
-%define EXIT_ABORTED
+; %1 : output register
+; %2 : register holding pointer to timespec 
+%macro cvt_nanosec 2
+    mov %1, qword [%2]
+    imul %1, 1000000000
+    add %1, qword [%2 + 8]
+%endmacro

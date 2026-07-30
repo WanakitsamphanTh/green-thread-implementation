@@ -1,6 +1,5 @@
 #include "gt.h"
 #include <unistd.h>
-#include <time.h>
 #include <stdio.h>
 
 void f(void* arg){
@@ -25,12 +24,17 @@ int main(){
 
     int dur_1 = 1600;
     int dur_2 = 800;
-    gt_new(&f, &dur_1);
+    if(!gt_new(&f, &dur_1))
+        printf("Thread error: %d", gt_error());
     gt_yield();
-    gt_new(&f, &dur_2);
+    if(!gt_new(&f, &dur_2))
+        printf("Thread error: %d", gt_error());
     gt_yield();
 
     gt_t main_thread = gt_new(&g ,NULL);
+    if(!main_thread) 
+        printf("Main thread error: %d", gt_error());
+    printf("main thread %p", main_thread);
     gt_join(main_thread);
 
     printf("all threads removed\n");

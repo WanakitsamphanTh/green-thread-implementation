@@ -6,16 +6,14 @@ struc channel_t
     .size resq 1
 
     .read_pos resq 1
-    .read_waiters resq 1
-    .read_waiters_tail resq 1
+    .read_queue resb queue_t_size
 
     .write_pos resq 1
-    .write_waiters resq 1
-    .write_waiters_tail resq 1
+    .write_queue resb queue_t_size
 
     .mutex resq 1
 
-    pad resd 1
+    .pad resd 1
     .flag resd 1
 endstruc
 

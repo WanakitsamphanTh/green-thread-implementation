@@ -1,4 +1,6 @@
-%include "channel.mac"
+%include "src/structure.mac"
+%include "src/channel.mac"
+
 section .data
     _error db 0
 section .text:
@@ -7,6 +9,8 @@ section .text:
     global channel_write ; int channel_write(channel_t*, const void* src);
     global channel_close; void channel_close(channel_t*);
     global channel_error ; int channel_error(void);
+
+    extern malloc
 
 channel_open:
     push rbp
@@ -26,9 +30,11 @@ channel_open:
     mov qword [rax + channel_t.size], 0
 
     mov qword [rax + channel_t.read_pos], 0
-    mov qword [rax + channel_t.read_waiters], 0
+    lea rdi, [rax + channel_t.read_queue]
+    queue_init rdi
     mov qword [rax + channel_t.write_pos], 0
-    mov qword [rax + channel_t.write_waiters], 0
+    lea rdi, [rax + channel_t.write_queue]
+    queue_init rdi
     mov dword [rax + channel_t.flag], 0
 
 .return:
@@ -44,7 +50,6 @@ channel_read:
     ret
 
 channel_write:
-    cmp 
     ret
 
 channel_close:

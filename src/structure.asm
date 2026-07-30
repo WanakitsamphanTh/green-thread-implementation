@@ -1,4 +1,4 @@
-%include "structure.mac"
+%include "src/structure.mac"
 section .text
     global enqueue  ; void enqueue(queue_t* q, queue_node_t* elem)
     global dequeue  ; queue_node_t* dequeue(queue_t* q)
@@ -6,33 +6,6 @@ section .text
     global priority_queue_init ; void priority_queue_init(priority_queue_t*, int64_t (*cmp_fn)(queue_node_t*, queue_node_t*))
     global enqueue_priority ; void enqueue_priority(priority_queue_t* queue, queue_node_t* elem)
 
-/*
-void enqueue(queue_t* q, queue_node_t* elem){
-    if(!q) return;
-    if(!elem) return;
-    if(q->tail == NULL) {
-        q->head = elem;
-    }
-    else {
-       q->tail->next = elem
-    }
-    q->tail = elem;
-    elem->next = NULL;
-}
-
-queue_node_t* dequeue(queue_t* q){
-    if(!q) return NULL;
-    void* head = q->head;
-    if(head == NULL) return NULL;
-    if(head == q->tail){
-        q->head = NULL;
-        q->tail = NULL;
-    } else {
-        q->head = head->next;
-    }
-    head->next = NULL;
-    return head;
-}*/
 enqueue:
     test rdi, rdi
     jz .return
@@ -126,7 +99,7 @@ enqueue_priority: ; void enqueue_priority(priority_queue_t* queue, queue_node_t*
     mov qword [r13 + queue_node_t.next], r12
     jmp .done
 .insert_head:
-    mov qword [r13, r12]
+    mov qword [r13 + queue_node_t.next], r12
     mov qword [r15 + queue_t.head], r13
     jmp .done
 .append:

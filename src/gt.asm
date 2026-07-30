@@ -1,8 +1,8 @@
 %include "src/gt.mac"
-%include "queue.mac"
+%include "src/structure.mac"
 
-;%define DEBUG
-;%define DEBUG_SCHEDULER
+%define DEBUG
+%define DEBUG_SCHEDULER
 
 section .rodata
     switching_msg db "switching...", 0
@@ -53,12 +53,10 @@ section .text
 gt_init:
     lea rax, [rel main_thread]
     mov qword [rel cur_thread], rax
-    mov qword [rax + gt_thread_t.next], rax
-    mov qword [rax + gt_thread_t.prev], rax
     mov qword [rax + gt_thread_t.state], GT_RUNNING
     mov qword [rax + gt_thread_t.wakeup_time], 0
 
-     mov r9, rax 
+    mov r9, rax 
     add r9, gt_thread_t.waiter_queue
     queue_init r9
     mov r9, rax
@@ -180,6 +178,17 @@ gt_yield:
 
 .return:
     ;call reaper
+    %ifdef DEBUG
+    push rax
+    push rsi
+    sub rsp, 8
+    lea rdi, [rel done_msg]
+    xor eax, eax
+    call printf
+    add rsp, 8
+    pop rsi
+    pop rax
+    %endif
     ret
 
 gt_exit:    ; void gt_exit(int code);
@@ -229,10 +238,9 @@ gt_exit:    ; void gt_exit(int code);
     movzx rdi, edi
     syscall
 
-
 gt_join:   
     cmp rdi, qword [rel cur_thread]
-    je .dead_join
+    je .self_join
     mov rcx, qword [rdi + gt_thread_t.state]
     cmp rcx, GT_DEAD
     je .dead_join
@@ -248,6 +256,8 @@ gt_join:
 
     ; schedule
     call scheduler
+    test rax,  rax
+    jz .join_error
 
     ; switch context
     mov rdi, qword [rel cur_thread]
@@ -259,6 +269,8 @@ gt_join:
 .self_join:
     ret
 .dead_join:
+    ret
+.join_error:
     ret
 
 gt_self:
@@ -291,7 +303,7 @@ gt_sleep:
     call time_nanosec
     add rax, r12
     xor rdx, rdx
-    mov rcx, 1.e9
+    mov rcx, 1000000000
     div rcx
     mov qword [r13 + gt_thread_t.wakeup_time], rax
     mov qword [r13 + gt_thread_t.wakeup_time + 8], rdx
@@ -362,7 +374,6 @@ gt_abort:
     pop r12
     mov rsp, rbp
     pop rbp
-    xor eax, eax
     ret
 .exit_program:
     mov rax, 60
@@ -468,14 +479,6 @@ reaper:
 .done:
     pop rbx
     ret
-
-; %1 : output register
-; %2 : register holding pointer to timespec 
-%macro cvt_nanosec
-    mov %1, qword [%2]
-    imul %1, 1.e9
-    add %1, qword [%2 + 8]
-%end_macro
 
 time_nanosec:
     push rbp
