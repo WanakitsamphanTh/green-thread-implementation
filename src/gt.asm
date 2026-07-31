@@ -206,20 +206,12 @@ gt_yield:
     ret
 
 gt_exit:    ; void gt_exit(int code);
-    push rdi
-    call scheduler
-    pop rdi
-
-    ; check if this is the only running thread
-    test rax, rax
-    jz .exit_program
-
     push rbp
     mov rbp, rsp
     push r12
     mov r12, qword [rel cur_thread]
     push r13
-    mov r13, rax    ; next thread
+
 .wake_waiters:
     lea rdi, [r12 + gt_thread_t.waiter_queue]
     call dequeue
@@ -232,6 +224,13 @@ gt_exit:    ; void gt_exit(int code);
     call enqueue
     jmp .wake_waiters
 .done:
+    call scheduler
+
+    ; check if this is the only running thread
+    test rax, rax
+    jz .exit_program
+
+    mov r13, rax
     mov qword [r12 + gt_thread_t.state], GT_DEAD
     mov qword [r13 + gt_thread_t.state], GT_RUNNING
 
@@ -245,6 +244,7 @@ gt_exit:    ; void gt_exit(int code);
     pop r12
     mov rsp, rbp
     pop rbp
+
     call switch_context
     ud2
 .exit_program:
