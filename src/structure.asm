@@ -21,7 +21,7 @@ enqueue:
     mov qword [r9 + queue_node_t.next], rsi
 .entail:
     mov qword [rdi + queue_t.tail], rsi
-    mov qword [rdi + queue_node_t.next], 0
+    mov qword [rsi + queue_node_t.next], 0
 .return:
     ret
 

@@ -31,7 +31,7 @@ This function is called when the current thread voluntarily give it cpu time to 
 void gt_exit(int code);
 ```
 This function is the terminating point for a thread. Thread, this function can be either directly called by the running thread to terminate itself, or implicitly called after `return` statement. \
-If the caller thread is the only running thread, it calls `gt_cleanup` and terminate the program. Quiting the main thread, either with return or `gt_exit` does not terminate other threads.
+~~If the caller thread is the only running thread, it calls `gt_cleanup` and terminate the program. Quiting the main thread, either with return or `gt_exit` does not terminate other threads.~~
 All joiner threads wake up as soon as the joint thread is terminated. \
 The function follows the following algorithm:
 1. release joiner threads from the queue
@@ -82,3 +82,9 @@ The function is implemented as the following:
 2. set gt as DEAD and add to dead queue
 3. wake up the gt's joiner threads
 4. if gt is the running thread, terminate the current thread. The program is terminated if gt is the only remaining thread
+
+## Scheduler
+- The scheduler checks the sleeping queue. If there are any blocked threads, the scheduler removes threads whose wake up times have passed and add them to the ready queue.
+- The scheduler removes one thread from the ready queue and return it to the caller
+- If there is no ready thread and at least one thread is sleeping, the scheduler waits for it wake up time, remove from the sleeping queue, and return the thread
+- If there is no ready thread nor sleeping thread, the scheduler returns NULL.

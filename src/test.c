@@ -1,42 +1,55 @@
 #include "gt.h"
+#include "channel.h"
 #include <unistd.h>
 #include <stdio.h>
 
-void f(void* arg){
-    int dur = *(int*) arg;
-    printf("[%p] going to sleep\n", gt_self());
-    gt_sleep(dur);
-    printf("[%p] woke up\n", gt_self());
-    gt_exit(0);
-}
+struct thread_arg {
+    chan_t ch;
+    const char *thread_name;
+    int n;
+};
 
-void g(void* _){
-    for(int i = 0; i < 5; i++){
-        printf("[%p] g: %d\n", gt_self(), i);
-        gt_sleep(500);
-    }
-    printf("[%p] g: finished\n", gt_self());
-    gt_exit(0);
-}
+void reader_fn(void*);
+void writer_fn(void*);
 
 int main(){
     gt_init();
 
-    int dur_1 = 1600;
-    int dur_2 = 800;
-    if(!gt_new(&f, &dur_1))
-        printf("Thread error: %d", gt_error());
-    gt_yield();
-    if(!gt_new(&f, &dur_2))
-        printf("Thread error: %d", gt_error());
-    gt_yield();
+    chan_t ch = channel_open(4, 1);
+    struct thread_arg t1_arg = (struct thread_arg){.ch = ch, .thread_name = "Reader", .n = 0};
+    struct thread_arg t2_arg = (struct thread_arg){.ch = ch, .thread_name = "Writer 1", .n = 10};
+    struct thread_arg t3_arg = (struct thread_arg){.ch = ch, .thread_name = "Writer 2", .n = 100};
 
-    gt_t main_thread = gt_new(&g ,NULL);
-    if(!main_thread) 
-        printf("Main thread error: %d", gt_error());
-    printf("main thread %p", main_thread);
-    gt_join(main_thread);
+    gt_t reader = gt_new(&reader_fn, &t1_arg);
+    gt_t writer_1 = gt_new(&writer_fn, &t2_arg);
+    gt_t writer_2 = gt_new(&writer_fn, &t3_arg);
 
-    printf("all threads removed\n");
-    return 0;
+    gt_join(writer_2);
+    return 100;
+}
+
+void reader_fn(void* t_arg){
+    struct thread_arg* arg = (struct thread_arg*) t_arg;
+    int value;
+    for(int i = 0; i < 10; i++){
+        long int start = time_nanosec();
+        printf("[%s] reading...\n", arg->thread_name);
+        channel_read(arg->ch, &value);
+        long int end = time_nanosec() yield;
+        printf("[%s] %d/10 read %03d (waited for %ld nanoseconds)\n", arg->thread_name, i+1, value, end - start) yield;
+    }
+    gt_exit(0);
+}
+void writer_fn(void* t_arg){
+    struct thread_arg* arg = (struct thread_arg*) t_arg;
+    for(int i = 0; i < 10; i++){
+        long int start = time_nanosec();
+        arg->n += i;
+        printf("[%s] writing...\n", arg->thread_name);
+        channel_write(arg->ch, &arg->n) yield;
+        long int end = time_nanosec();
+        printf("[%s] wrote %03d (waited for %ld nanoseconds)\n", arg->thread_name, arg->n, end - start) yield;
+        gt_sleep_msec(10);
+    }
+    gt_exit(0);
 }

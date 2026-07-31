@@ -2,13 +2,18 @@
 %include "src/channel.mac"
 %include "src/gt.mac"
 
-section .data:
+section .data
     extern ready_queue
-section .text:
+
+section .text
     global channel_open ; chan_t channel_open(size_t, size_t);
     global channel_read ; int channel_read(chan_t, void* dst);
     global channel_write ; int channel_write(chan_t, const void* src);
     global channel_close ; void channel_close(chan_t);
+
+    extern scheduler
+    extern gt_self
+    extern switch_context
 
     extern malloc
     extern memcpy
@@ -26,7 +31,6 @@ channel_open:
     mov rdi, r12
     imul rdi, r13
     add rdi, channel_t_size
-    add rdi, r13
     call malloc
 
     test rax, rax
@@ -51,7 +55,6 @@ channel_open:
     ret
 .malloc_failed:
     xor rax, rax
-    mov dword [_error], CHANNEL_OPEN_ERROR
     jmp .return
     
 
@@ -82,7 +85,7 @@ channel_read:
     jz .inactive
 
     ; call schedule and check deadlock 
-    call schedule
+    call scheduler
     test rax, rax
     jz .deadlock
 
@@ -130,8 +133,8 @@ channel_read:
     call dequeue
     test rax, rax
     jz .done
-    container_of rcx, rax, gt_threat_t.queue_node
-    mov qword [rcx + gt_thread_t.queue], GT_READY
+    container_of rcx, rax, gt_thread_t.queue_node
+    mov qword [rcx + gt_thread_t.state], GT_READY
     lea rdi, [rel ready_queue]
     mov rsi, rax
     call enqueue
@@ -148,7 +151,7 @@ channel_read:
     mov eax, CHANNEL_NULL
     ret
 .null_buffer:
-    mov eax, CHANNEL_NULL_BUFFER
+    mov eax, CHANNEL_NO_BUFFER
     ret
 .deadlock:
     mov eax, CHANNEL_DEADLOCK
@@ -195,7 +198,7 @@ channel_write:
 
     ; block and switch
     mov rdi, rax
-    call context_switch
+    call switch_context
 
     jmp .check_state
 
@@ -230,8 +233,8 @@ channel_write:
     call dequeue
     test rax, rax
     jz .done
-    container_of rcx, rax, gt_threat_t.queue_node
-    mov qword [rcx + gt_thread_t.queue], GT_READY
+    container_of rcx, rax, gt_thread_t.queue_node
+    mov qword [rcx + gt_thread_t.state], GT_READY
     lea rdi, [rel ready_queue]
     mov rsi, rax
     call enqueue
@@ -248,7 +251,7 @@ channel_write:
     mov eax, CHANNEL_NULL
     ret
 .null_buffer:
-    mov eax, CHANNEL_NULL_BUFFER
+    mov eax, CHANNEL_NO_BUFFER
     ret
 .deadlock:
     mov eax, CHANNEL_DEADLOCK

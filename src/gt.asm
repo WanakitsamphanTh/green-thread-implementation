@@ -1,15 +1,17 @@
 %include "src/gt.mac"
 %include "src/structure.mac"
 
-%define DEBUG
-%define DEBUG_SCHEDULER
+;%define DEBUG
 
 section .rodata
-    switching_msg db "switching...", 0
-    scheduling_msg db "scheduling...", 0
+%ifdef DEBUG
+    switching_msg db "switching...", 10, 0
+    scheduling_msg db "scheduling...", 10, 0
     done_msg db "done", 10, 0
-
-    debug_scheduler_msg db "[scheduler] rdi = %p state = %ld", 10, 0
+    scheduler_debug_fmt db "[scheduler.return] rdi = %p state = %ld", 10, 0
+    scheduler_debug_wakeup_fmt db "[scheduler.wakeup] rdi = %p state = %ld", 10, 0
+    scheduler_debug_ready_fmt db "[scheduler.ready] rdi = %p state = %ld", 10, 0
+%endif
 
 section .data
     main_thread times gt_thread_t_size db 0
@@ -18,6 +20,8 @@ section .data
     cur_thread dq 0
 
     ready_queue times queue_t_size db 0
+    global ready_queue
+
     dead_queue times queue_t_size db 0
 
     sleeping_queue times priority_queue_t_size db 0
@@ -39,6 +43,9 @@ section .text
     global gt_abort
     global time_nanosec
 
+    global switch_context
+    global scheduler
+
     extern enqueue
     extern dequeue
     extern enqueue_priority
@@ -59,9 +66,16 @@ gt_init:
     mov r9, rax 
     add r9, gt_thread_t.waiter_queue
     queue_init r9
+
     mov r9, rax
     add r9, gt_thread_t.queue_node
     queue_node_init r9
+
+    lea r9, [rel ready_queue]
+    queue_init r9
+    lea r9, [rel sleeping_queue]
+    queue_init r9
+    
 
     ret
 
@@ -316,13 +330,12 @@ gt_sleep:
 
 .schedule:
     call scheduler
-    test rax, rax
-    jz .schedule
-
+    cmp rax, qword [cur_thread]
+    je .return
     mov rdi, r13
     mov rsi, rax
     call switch_context
-
+.return:
     pop r13
     pop r12
     leave
@@ -414,6 +427,21 @@ scheduler:
     pop rcx             ; rax : now, rcx : node
 
     container_of rdx, rcx, gt_thread_t.queue_node
+
+%ifdef DEBUG
+    push rax
+    push rcx
+    sub rsp, 8
+    lea rdi, [rel scheduler_debug_wakeup_fmt]
+    mov rsi, rax
+    mov rdx, [rax + gt_thread_t.state]
+    xor eax, eax
+    call printf
+    add rsp, 8
+    pop rcx
+    pop rax
+%endif
+
     cmp qword [rdx + gt_thread_t.state], GT_DEAD
     je .kill
 
@@ -443,12 +471,67 @@ scheduler:
     lea rdi, [rel ready_queue]
     call dequeue
     test rax, rax
-    jz .return_null
+    jz .wait
     mov rcx, rax
     container_of rax, rcx, gt_thread_t.queue_node
+
+%ifdef DEBUG
+    push rax
+    lea rdi, [rel scheduler_debug_ready_fmt]
+    mov rsi, rax
+    mov rdx, [rax + gt_thread_t.state]
+    xor eax, eax
+    call printf
+    pop rax
+%endif
+
     cmp qword [rax + gt_thread_t.state], GT_DEAD
     je .ready
+
 .return:
+%ifdef DEBUG
+    push rax
+    lea rdi, [rel scheduler_debug_fmt]
+    mov rsi, rax
+    mov rdx, [rax + gt_thread_t.state]
+    xor eax, eax
+    call printf
+    pop rax
+%endif
+
+    ret
+.wait:
+    lea rdi, [rel sleeping_queue]
+    call dequeue
+    test rax, rax
+    jz .return_null
+
+    mov rcx, rax
+    container_of rax, rcx, gt_thread_t.queue_node
+
+    push rax            ; -8
+    lea r9, [rax + gt_thread_t.wakeup_time]
+    cvt_nanosec rcx, r9
+
+    push rcx        ; -16
+    sub rsp, 8
+    call time_nanosec
+    add rsp, 8
+    pop rcx         ; -8
+
+    sub rcx, rax
+    sub rsp, 16         ; -24
+    mov qword [rsp], 0          ; tv_sec
+    mov qword [rsp + 8], rcx    ; tv_nsec
+
+    mov rax, 35     ; sys_nanosleep
+    lea rdi, [rsp]  ; &time
+    xor rsi, rsi    ; remaining
+    syscall 
+
+    add rsp, 16
+    pop rax
+
     ret
 .return_null:
     xor rax, rax
@@ -486,7 +569,7 @@ time_nanosec:
     sub rsp, 16     ; timespec
 
     mov rax, 228    ; sys_clock_gettime
-    xor rdi, rdi    ; CLOCK_REALTIME
+    mov rdi, 1    ; CLOCK_MONOTONIC
     lea rsi, [rbp - 16] ; &timespec
     syscall
 
