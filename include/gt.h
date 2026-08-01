@@ -1,6 +1,9 @@
 #pragma once
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 typedef void (*handler_t)(void* args);
 typedef struct gt_thread_t *gt_t;
 typedef int gt_error_t;
@@ -22,7 +25,11 @@ void gt_sleep(uint64_t nanoseconds);
 #define gt_sleep_sec(sec) gt_sleep_msec(sec * 1000);
 
 void gt_abort(gt_t gt);
-long int time_nanosec(void);
+uint64_t time_nanosec(void);
 
 void gt_start(int argc, char** argv, handler_t main);
 void gt_shutdown();
+
+#ifdef __cplusplus
+}
+#endif
