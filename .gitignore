@@ -1,2 +1,5 @@
 build/
-build.sh
+build-c.sh
+build-cpp.sh
+test/
+lib/
