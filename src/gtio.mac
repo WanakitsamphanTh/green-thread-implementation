@@ -1,0 +1,15 @@
+struc file_hash_table
+    .capacity resq 1
+    .count resq 1
+    .entries resq 1
+endstruc
+
+struc gt_async_file_t
+    pad resd 1
+    .fd resd 1       ;   int fd
+    .write_queue resb queue_t_size 
+    .read_queue resb queue_t_size 
+endstruc
+
+%define gt_sync_file_t file_entry
+%define gt_sync_file_t_size file_entry_size
