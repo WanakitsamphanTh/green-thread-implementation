@@ -2,4 +2,4 @@ build/
 build-c.sh
 build-cpp.sh
 test/
-lib/
+lib/*.o
