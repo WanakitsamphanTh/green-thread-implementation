@@ -2,6 +2,8 @@
 #include <tuple>
 #include "gt.h"
 #include <channel.h>
+#include <type_traits>
+
 
 using std::tuple;
 
@@ -58,21 +60,59 @@ class Channel {
     chan_t channel;
 public:
     Channel(const Channel& ch): channel(ch.channel){}
-    Channel(size_t capacity) : channel(channel_open(sizeof(T), capacity)) {}
+    Channel(size_t capacity) {
+        if constexpr(std::is_trivially_copyable_v<T>) {
+            channel = channel_open(sizeof(T), capacity);
+        }
+        else {
+            channel = channel_open(sizeof(T*), capacity);
+        }
+    }
     Channel() : Channel(1) {}
     Channel& operator<<(const T& value) {
-        T tmp = value;
-        auto error = channel_write(channel, (void*) &tmp);
-        if(error != 0)
-            throw error;
+        int error;
+        if constexpr(std::is_trivially_copyable_v<T>) {
+            error = channel_write(channel, (void*) &value);
+            if(error != 0)
+                throw error;
+        } else {
+            T* ptr = new T(value);
+            error = channel_write(channel, (void*) &ptr);
+            if(error != 0){
+                delete ptr;
+                throw error;
+            }
+        }
         return *this;
     }
-    Channel& operator>>(T& value) {
-        T tmp;
-        auto error = channel_read(channel, (void*) &tmp);
+    Channel& operator<<(T&& value) {
+        int error;
+        if constexpr(std::is_trivially_copyable_v<T>) {
+            error = channel_write(channel, (void*) &value);
+            if(error != 0)
+                throw error;
+        } else {
+            T* ptr = new T(std::move(value));
+            error = channel_write(channel, (void*) &ptr);
+            if(error != 0){
+                delete ptr;
+                throw error;
+            }
+        }
+        return *this;
+    }
+    Channel& operator>>(T& ref) {
+        int error;
+        if constexpr(std::is_trivially_copyable_v<T>) {
+            error = channel_read(channel, (void*) &ref);
+        } else {
+            T* ptr;
+            error = channel_read(channel, (void*) &ptr);
+            ref = std::move(*ptr);
+            delete ptr;
+        }
         if(error != 0)
             throw error;
-        value = tmp;
         return *this;
     }
     void close(){
